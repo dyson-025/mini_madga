@@ -1,0 +1,308 @@
+{% extends "base.html" %}
+{% set active_page = "train" %}
+{% block title %}2. Train &amp; Inspect — Mini-MADGA{% endblock %}
+{% block content %}
+<div class="grid-2">
+  <div class="card">
+    <h2>Dataset &amp; Training Controls</h2>
+    <form id="trainForm">
+      <div class="field">
+        <label for="datasetPreset"><span>Built-in Dataset</span></label>
+        <select id="datasetPreset" name="preset">
+          <option value="mini">mini_sample.csv (48 rows, quick demo)</option>
+          <option value="full">sample_data.csv (320 rows, 2 anomalies)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="csvFile"><span>Or Upload Custom CSV</span></label>
+        <input type="file" id="csvFile" name="file" accept=".csv" />
+      </div>
+
+      <div class="field">
+        <label for="epochs"><span>Training Epochs</span><strong id="epVal">18</strong></label>
+        <input type="range" id="epochs" name="epochs" min="5" max="50" value="18" />
+      </div>
+
+      <div class="field">
+        <label for="windowSize"><span>Window Size</span><strong id="winVal">6</strong></label>
+        <input type="range" id="windowSize" name="window_size" min="3" max="24" value="6" />
+      </div>
+
+      <div class="field">
+        <label for="stride"><span>Window Stride</span><strong id="strideVal">1</strong></label>
+        <input type="range" id="stride" name="stride" min="1" max="8" value="1" />
+      </div>
+
+      <div class="field">
+        <label for="healthyFrac"><span>Healthy Baseline Split</span><strong id="baseVal">55%</strong></label>
+        <input type="range" id="healthyFrac" name="healthy_frac" min="0.25" max="0.85" step="0.05" value="0.55" />
+      </div>
+
+      <div class="field">
+        <label for="alphaStruct"><span>Graph Shift Weight (α)</span><strong id="alphaVal">0.75</strong></label>
+        <input type="range" id="alphaStruct" name="alpha_structure" min="0.0" max="1.0" step="0.05" value="0.75" />
+      </div>
+
+      <div class="btn-row">
+        <button type="submit" id="runBtn">Train &amp; Score</button>
+      </div>
+      <p class="note" id="msgBox">Choose a dataset or upload a CSV, then click <strong>Train &amp; Score</strong> to run.</p>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Anomaly Score Timeline</h2>
+    <div class="kpis">
+      <div class="kpi"><div class="label">IQR Cutoff</div><div class="val" id="kpiCutoff">--</div></div>
+      <div class="kpi"><div class="label">Flagged Windows</div><div class="val" id="kpiFlagged">--</div></div>
+      <div class="kpi"><div class="label">AUC-ROC</div><div class="val" id="kpiAuc">N/A</div></div>
+      <div class="kpi"><div class="label">Device / Loss</div><div class="val" id="kpiMeta" style="font-size:0.95rem;">--</div></div>
+    </div>
+
+    <canvas id="scoreChart" height="220"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:#38bdf8"></i>Anomaly Score</span>
+      <span><i class="dot" style="background:#f43f5e"></i>IQR Cutoff (Q3 + 1.5×IQR)</span>
+      <span><i class="dot" style="background:rgba(244,63,94,0.35)"></i>Ground-Truth Label</span>
+    </div>
+
+    <div class="note" style="margin-top:12px;">
+      <span>Training Loss: <strong id="lossRangeText">--</strong></span>
+    </div>
+    <canvas id="lossChart" height="46"></canvas>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px;">
+  <h2>Graph Inspector — Per-Window Sensor Graph &amp; Shift Matrix</h2>
+  <div class="btn-row" style="margin-top:0; margin-bottom:10px;">
+    <button type="button" class="secondary small" id="prevWinBtn">Prev Window</button>
+    <button type="button" class="secondary small" id="nextWinBtn">Next Window</button>
+    <button type="button" class="small" id="nextAnomBtn">Jump to Anomaly</button>
+  </div>
+  <div id="winSummary" class="note">No run loaded yet. Click <strong>Train &amp; Score</strong> to inspect windows.</div>
+
+  <div class="matrix-wrap">
+    <div class="matrix-box">
+      <strong>Window Graph Adjacency (A_t)</strong>
+      <div id="curMatrix"><p class="note">No graph loaded yet.</p></div>
+    </div>
+    <div class="matrix-box">
+      <strong>Shift vs. Healthy Baseline (|A_t - A_base|)</strong>
+      <div id="diffMatrix"><p class="note">No shift matrix loaded yet.</p></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  let currentData = null;
+  let selectedIdx = 0;
+
+  const rangeMap = [
+    ["epochs", "epVal", v => v],
+    ["windowSize", "winVal", v => v],
+    ["stride", "strideVal", v => v],
+    ["healthyFrac", "baseVal", v => `${Math.round(parseFloat(v) * 100)}%`],
+    ["alphaStruct", "alphaVal", v => parseFloat(v).toFixed(2)]
+  ];
+  for (const [inpId, outId, fmt] of rangeMap) {
+    const inp = document.getElementById(inpId);
+    const out = document.getElementById(outId);
+    inp.addEventListener("input", () => { out.textContent = fmt(inp.value); });
+  }
+
+  function renderHeatmap(containerId, matrix, labels, mode) {
+    const el = document.getElementById(containerId);
+    if (!matrix || !matrix.length) { el.innerHTML = "<p class='note'>No matrix.</p>"; return; }
+    const n = matrix.length;
+    let html = "<table class='hm'><thead><tr><th></th>";
+    for (let j = 0; j < n; j++) html += `<th title="${labels[j] || 'S' + j}">${(labels[j] || 'S' + j).slice(0, 6)}</th>`;
+    html += "</tr></thead><tbody>";
+    for (let i = 0; i < n; i++) {
+      const rName = labels[i] || ("S" + i);
+      html += `<tr><th title="${rName}">${rName.slice(0, 6)}</th>`;
+      for (let j = 0; j < n; j++) {
+        const cName = labels[j] || ("S" + j);
+        const val = Number(matrix[i][j] || 0);
+        const clamped = Math.max(0, Math.min(1, mode === "diff" ? val * 2.5 : val));
+        const bg = mode === "diff"
+          ? `rgba(244, 63, 94, ${(0.08 + clamped * 0.78).toFixed(2)})`
+          : `rgba(56, 189, 248, ${(0.08 + clamped * 0.78).toFixed(2)})`;
+        html += `<td style="background:${bg}" title="${rName} ↔ ${cName}: ${val.toFixed(4)}">${val.toFixed(2)}</td>`;
+      }
+      html += "</tr>";
+    }
+    html += "</tbody></table>";
+    el.innerHTML = html;
+  }
+
+  function selectWindow(idx) {
+    if (!currentData || !currentData.windows.length) return;
+    selectedIdx = Math.max(0, Math.min(currentData.windows.length - 1, idx));
+    const w = currentData.windows[selectedIdx];
+    const pill = w.is_anomaly
+      ? `<span class="status-pill status-anom">ANOMALY</span>`
+      : `<span class="status-pill status-ok">NORMAL</span>`;
+    document.getElementById("winSummary").innerHTML =
+      `Window #${w.index} (row ${w.end_step}) • Score: <strong>${w.score}</strong> ` +
+      `(Value shift: ${w.value_shift}, Graph shift: ${w.graph_shift}) • ${pill}`;
+    const cols = (currentData.sensor_names || []).slice(0, w.adj.length);
+    renderHeatmap("curMatrix", w.adj, cols, "adj");
+    renderHeatmap("diffMatrix", w.shift_matrix, cols, "diff");
+    drawScoreChart();
+  }
+
+  function drawLossChart() {
+    const canvas = document.getElementById("lossChart");
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = Math.max(120, Math.floor(rect.width * dpr));
+    canvas.height = Math.floor(46 * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, rect.width, 46);
+    const hist = currentData && currentData.loss_history ? currentData.loss_history : [];
+    if (hist.length < 2) return;
+    document.getElementById("lossRangeText").textContent = `${hist[0].toFixed(4)} → ${hist[hist.length - 1].toFixed(4)}`;
+    const minV = Math.min(...hist), maxV = Math.max(...hist), span = Math.max(1e-7, maxV - minV);
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    hist.forEach((v, i) => {
+      const px = 6 + (i / (hist.length - 1)) * (rect.width - 12);
+      const py = 6 + (1 - (v - minV) / span) * 34;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+
+  function drawScoreChart() {
+    const canvas = document.getElementById("scoreChart");
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+    canvas.height = Math.floor(220 * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    const w = rect.width, h = 220;
+    ctx.clearRect(0, 0, w, h);
+    if (!currentData || !currentData.windows.length) return;
+    const wins = currentData.windows;
+    const thresh = Number(currentData.iqr_threshold || 0);
+    const maxVal = Math.max(thresh * 1.25, ...wins.map(x => Number(x.score || 0))) || 1;
+    const pad = { top: 16, right: 16, bottom: 26, left: 44 };
+    const plotW = w - pad.left - pad.right, plotH = h - pad.top - pad.bottom;
+    const xAt = i => pad.left + (wins.length === 1 ? plotW / 2 : (i / (wins.length - 1)) * plotW);
+    const yAt = v => pad.top + plotH - (Math.max(0, v) / maxVal) * plotH;
+
+    if (currentData.has_ground_truth) {
+      ctx.fillStyle = "rgba(244, 63, 94, 0.16)";
+      const barW = Math.max(2, plotW / Math.max(1, wins.length));
+      wins.forEach((pt, i) => { if (pt.label === 1) ctx.fillRect(xAt(i) - barW * 0.5, pad.top, barW, plotH); });
+    }
+
+    ctx.strokeStyle = "#475569";
+    ctx.beginPath();
+    ctx.moveTo(pad.left, pad.top); ctx.lineTo(pad.left, pad.top + plotH); ctx.lineTo(pad.left + plotW, pad.top + plotH);
+    ctx.stroke();
+
+    const ty = yAt(thresh);
+    ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = "#f43f5e";
+    ctx.beginPath(); ctx.moveTo(pad.left, ty); ctx.lineTo(pad.left + plotW, ty); ctx.stroke();
+    ctx.restore();
+
+    ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    wins.forEach((pt, i) => {
+      const px = xAt(i), py = yAt(Number(pt.score || 0));
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+
+    const sel = wins[selectedIdx];
+    if (sel) {
+      const sx = xAt(selectedIdx);
+      const sy = yAt(Number(sel.score || 0));
+      ctx.fillStyle = sel.is_anomaly ? "#f43f5e" : "#22c55e";
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "#94a3b8"; ctx.font = "11px system-ui, sans-serif";
+    ctx.fillText(maxVal.toFixed(2), 4, pad.top + 8);
+    ctx.fillText("0.00", 8, pad.top + plotH);
+    ctx.fillText(`Win 0..${wins.length - 1}`, pad.left, h - 7);
+  }
+
+  function applyResult(data) {
+    currentData = data;
+    document.getElementById("kpiCutoff").textContent = data.iqr_threshold;
+    document.getElementById("kpiFlagged").textContent = `${data.detected_anomalies} / ${data.total_windows}`;
+    document.getElementById("kpiAuc").textContent = data.auc_roc != null ? `${data.auc_roc}%` : "N/A";
+    const lastLoss = data.loss_history && data.loss_history.length ? data.loss_history[data.loss_history.length - 1].toFixed(3) : "--";
+    document.getElementById("kpiMeta").textContent = `${String(data.device || "cpu").toUpperCase()} • L=${lastLoss}`;
+    drawLossChart();
+    const anomIdx = data.windows.findIndex(w => w.is_anomaly);
+    selectWindow(anomIdx >= 0 ? anomIdx : 0);
+  }
+
+  async function runTrain() {
+    const btn = document.getElementById("runBtn");
+    const msg = document.getElementById("msgBox");
+    const badge = document.getElementById("statusBadge");
+    btn.disabled = true; badge.textContent = "Training...";
+    msg.textContent = "Training compact PyTorch net and scoring windows...";
+    try {
+      const resp = await fetch("/api/train-score", { method: "POST", body: new FormData(document.getElementById("trainForm")) });
+      const payload = await resp.json();
+      if (!resp.ok) throw new Error(payload.error || "Failed.");
+      applyResult(payload);
+      badge.textContent = `Trained (${payload.elapsed_ms ?? 0}ms)`;
+      msg.textContent = `Done: ${payload.total_rows} rows, ${payload.total_windows} windows, ${payload.sensor_names.length} sensors.`;
+    } catch (err) {
+      badge.textContent = "Error";
+      msg.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  document.getElementById("scoreChart").addEventListener("click", (e) => {
+    if (!currentData || !currentData.windows.length) return;
+    const rect = e.target.getBoundingClientRect();
+    const padLeft = 44;
+    const padRight = 16;
+    const plotW = Math.max(1, rect.width - padLeft - padRight);
+    const relX = Math.max(0, Math.min(plotW, e.clientX - rect.left - padLeft));
+    const idx = Math.round((relX / plotW) * (currentData.windows.length - 1));
+    selectWindow(idx);
+  });
+
+  document.getElementById("prevWinBtn").addEventListener("click", () => selectWindow(selectedIdx - 1));
+  document.getElementById("nextWinBtn").addEventListener("click", () => selectWindow(selectedIdx + 1));
+  document.getElementById("nextAnomBtn").addEventListener("click", () => {
+    if (!currentData || !currentData.windows.length) return;
+    const wins = currentData.windows;
+    for (let offset = 1; offset <= wins.length; offset++) {
+      const cand = (selectedIdx + offset) % wins.length;
+      if (wins[cand].is_anomaly) {
+        selectWindow(cand);
+        return;
+      }
+    }
+  });
+
+  document.getElementById("trainForm").addEventListener("submit", e => { e.preventDefault(); runTrain(); });
+  window.addEventListener("resize", () => { drawScoreChart(); drawLossChart(); });
+
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("preset")) {
+    document.getElementById("datasetPreset").value = params.get("preset");
+    runTrain();
+  }
+</script>
+{% endblock %}
+```[cite: 19]

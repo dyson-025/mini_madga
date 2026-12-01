@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% set active_page = "inspect" %}
+{% block title %}3. Graph Inspector — Mini-MADGA{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>Per-Window Sensor Graph &amp; Shift Matrix</h2>
+  <div class="btn-row" style="margin-top:0; margin-bottom:10px;">
+    <button type="button" class="secondary small" id="prevWinBtn">Prev Window</button>
+    <button type="button" class="secondary small" id="nextWinBtn">Next Window</button>
+    <button type="button" class="small" id="nextAnomBtn">Jump to Anomaly</button>
+  </div>
+  <div id="winSummary" class="note">Loading results...</div>
+
+  <div class="matrix-wrap">
+    <div class="matrix-box">
+      <strong>Window Graph Adjacency (A_t)</strong>
+      <div id="curMatrix"></div>
+    </div>
+    <div class="matrix-box">
+      <strong>Shift vs. Healthy Baseline (|A_t - A_base|)</strong>
+      <div id="diffMatrix"></div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  const STORAGE_KEY = "mini_madga_last_run";
+  let runData = null;
+  let selIdx = 0;
+
+  function renderHeatmap(containerId, matrix, labels, mode) {
+    const el = document.getElementById(containerId);
+    if (!matrix || !matrix.length) { el.innerHTML = "<p class='note'>No matrix.</p>"; return; }
+    const n = matrix.length;
+    let html = "<table class='hm'><thead><tr><th></th>";
+    for (let j = 0; j < n; j++) html += `<th title="${labels[j] || 'S' + j}">${(labels[j] || 'S' + j).slice(0, 6)}</th>`;
+    html += "</tr></thead><tbody>";
+    for (let i = 0; i < n; i++) {
+      const rName = labels[i] || ("S" + i);
+      html += `<tr><th title="${rName}">${rName.slice(0, 6)}</th>`;
+      for (let j = 0; j < n; j++) {
+        const cName = labels[j] || ("S" + j);
+        const val = Number(matrix[i][j] || 0);
+        const clamped = Math.max(0, Math.min(1, mode === "diff" ? val * 2.5 : val));
+        const bg = mode === "diff"
+          ? `rgba(244, 63, 94, ${(0.08 + clamped * 0.78).toFixed(2)})`
+          : `rgba(56, 189, 248, ${(0.08 + clamped * 0.78).toFixed(2)})`;
+        html += `<td style="background:${bg}" title="${rName} ↔ ${cName}: ${val.toFixed(4)}">${val.toFixed(2)}</td>`;
+      }
+      html += "</tr>";
+    }
+    html += "</tbody></table>";
+    el.innerHTML = html;
+  }
+
+  function showWindow(idx) {
+    if (!runData || !runData.windows.length) return;
+    selIdx = Math.max(0, Math.min(runData.windows.length - 1, idx));
+    const w = runData.windows[selIdx];
+    const pill = w.is_anomaly
+      ? `<span class="status-pill status-anom">ANOMALY</span>`
+      : `<span class="status-pill status-ok">NORMAL</span>`;
+    document.getElementById("winSummary").innerHTML =
+      `Window #${w.index} (row ${w.end_step}) • Score: <strong>${w.score}</strong> ` +
+      `(Value shift: ${w.value_shift}, Graph shift: ${w.graph_shift}) • ${pill}`;
+    const cols = (runData.sensor_names || []).slice(0, w.adj.length);
+    renderHeatmap("curMatrix", w.adj, cols, "adj");
+    renderHeatmap("diffMatrix", w.shift_matrix, cols, "diff");
+  }
+
+  document.getElementById("prevWinBtn").addEventListener("click", () => showWindow(selIdx - 1));
+  document.getElementById("nextWinBtn").addEventListener("click", () => showWindow(selIdx + 1));
+  document.getElementById("nextAnomBtn").addEventListener("click", () => {
+    if (!runData || !runData.windows.length) return;
+    for (let off = 1; off <= runData.windows.length; off++) {
+      const c = (selIdx + off) % runData.windows.length;
+      if (runData.windows[c].is_anomaly) { showWindow(c); return; }
+    }
+  });
+
+  (async function init() {
+    try {
+      const cached = sessionStorage.getItem(STORAGE_KEY);
+      if (cached) runData = JSON.parse(cached);
+    } catch (_) {}
+    if (!runData) {
+      const resp = await fetch("/api/sample?preset=mini");
+      runData = await resp.json();
+    }
+    const anom = runData.windows.findIndex(w => w.is_anomaly);
+    showWindow(anom >= 0 ? anom : 0);
+  })();
+</script>
+{% endblock %}
