@@ -1,23 +1,13 @@
-<<<<<<< HEAD
 from __future__ import annotations
 
 import io
 import math
 from pathlib import Path
-=======
-import io
-import math
-from pathlib import Path
-import numpy as np
->>>>>>> c0a1cd8469ec55253118c2ed17d3901bcbef0cc0
 import pandas as pd
 from pandas.errors import EmptyDataError, ParserError
 from flask import Flask, jsonify, render_template, request, send_file
 
-<<<<<<< HEAD
 from data_gen import ensure_csv, make_mini_sample, make_sample_data
-=======
->>>>>>> c0a1cd8469ec55253118c2ed17d3901bcbef0cc0
 from model import train_and_score_pytorch
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -30,59 +20,11 @@ app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 
 
 def _ensure_mini_sample() -> Path:
-<<<<<<< HEAD
     return ensure_csv(MINI_SAMPLE_CSV, make_mini_sample)
 
 
 def _ensure_sample_data() -> Path:
     return ensure_csv(SAMPLE_CSV, make_sample_data)
-=======
-    if not MINI_SAMPLE_CSV.exists() or MINI_SAMPLE_CSV.stat().st_size == 0:
-        rng = np.random.default_rng(101)
-        n_mini = 48
-        t_m = np.arange(n_mini, dtype=float)
-        drv = np.sin(2 * np.pi * t_m / 12.0)
-        df = pd.DataFrame({
-            "cpu_pct": np.round(45.0 + 12.0 * drv + rng.normal(0, 0.8, n_mini), 2),
-            "mem_pct": np.round(58.0 + 10.0 * drv + rng.normal(0, 0.8, n_mini), 2),
-            "net_mbps": np.round(100.0 + 28.0 * drv + rng.normal(0, 1.5, n_mini), 2),
-            "disk_ms": np.round(10.0 + 2.2 * drv + rng.normal(0, 0.2, n_mini), 2),
-            "temp_c": np.round(54.0 + 4.0 * drv + rng.normal(0, 0.3, n_mini), 2),
-        })
-        lbl = np.zeros(n_mini, dtype=int)
-        df.loc[28:35, "net_mbps"] = np.round(100.0 - 28.0 * drv[28:36] + rng.normal(0, 1.5, 8), 2)
-        df.loc[28:35, "disk_ms"] = np.round(10.0 - 2.2 * drv[28:36] + rng.normal(0, 0.2, 8), 2)
-        lbl[28:36] = 1
-        df["label"] = lbl
-        df.to_csv(MINI_SAMPLE_CSV, index=False)
-    return MINI_SAMPLE_CSV
-
-
-def _ensure_sample_data() -> Path:
-    if not SAMPLE_CSV.exists() or SAMPLE_CSV.stat().st_size == 0:
-        rng = np.random.default_rng(42)
-        n_rows = 320
-        t = np.arange(n_rows, dtype=float)
-        driver = np.sin(2 * np.pi * t / 24.0) + 0.35 * np.cos(2 * np.pi * t / 60.0)
-        df = pd.DataFrame({
-            "cpu_pct": np.round(45.0 + 14.0 * driver + rng.normal(0, 0.9, n_rows), 2),
-            "mem_pct": np.round(58.0 + 11.0 * driver + rng.normal(0, 0.9, n_rows), 2),
-            "net_mbps": np.round(110.0 + 32.0 * driver + rng.normal(0, 1.8, n_rows), 2),
-            "disk_ms": np.round(9.5 + 2.4 * driver + rng.normal(0, 0.25, n_rows), 2),
-            "temp_c": np.round(55.0 + 4.5 * driver + rng.normal(0, 0.35, n_rows), 2),
-        })
-        labels = np.zeros(n_rows, dtype=int)
-        df.loc[150:165, "net_mbps"] = np.round(110.0 - 32.0 * driver[150:166] + rng.normal(0, 1.8, 16), 2)
-        df.loc[150:165, "disk_ms"] = np.round(9.5 - 2.4 * driver[150:166] + rng.normal(0, 0.25, 16), 2)
-        labels[150:166] = 1
-
-        df.loc[250:265, "cpu_pct"] = np.round(45.0 - 14.0 * driver[250:266] + rng.normal(0, 0.9, 16), 2)
-        df.loc[250:265, "mem_pct"] = np.round(58.0 - 11.0 * driver[250:266] + rng.normal(0, 0.9, 16), 2)
-        labels[250:266] = 1
-        df["label"] = labels
-        df.to_csv(SAMPLE_CSV, index=False)
-    return SAMPLE_CSV
->>>>>>> c0a1cd8469ec55253118c2ed17d3901bcbef0cc0
 
 
 def _read_csv_safely(csv_path: Path) -> pd.DataFrame:
@@ -228,8 +170,5 @@ def train_score():
 
 
 if __name__ == "__main__":
-<<<<<<< HEAD
     # debug=True is for local use only. Never expose this server publicly.
-=======
->>>>>>> c0a1cd8469ec55253118c2ed17d3901bcbef0cc0
     app.run(host="127.0.0.1", port=5000, debug=True)
