@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}Mini-MADGA{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Mini-MADGA (PyTorch Neural)</h1>
+        <p>Lightweight graph-shift &amp; IQR anomaly detection demo on localhost</p>
+      </div>
+      <span class="badge" id="statusBadge">{% block badge %}PyTorch Ready{% endblock %}</span>
+    </header>
+
+    <nav class="topnav">
+      <a href="{{ url_for('overview_page') }}" class="{% if active_page == 'overview' %}active{% endif %}">1. Project Overview</a>
+      <a href="{{ url_for('train_page') }}" class="{% if active_page == 'train' %}active{% endif %}">2. Train &amp; Score</a>
+      <a href="{{ url_for('data_page') }}" class="{% if active_page == 'data' %}active{% endif %}">3. Mini Sample Data</a>
+    </nav>
+
+    {% block content %}{% endblock %}
+  </div>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

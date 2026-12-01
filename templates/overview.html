@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% set active_page = "overview" %}
+{% block title %}1. Project Overview — Mini-MADGA{% endblock %}
+{% block badge %}ICDM 2024 Inspired{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>What This Project Is</h2>
+  <p class="muted">
+    <strong>Mini-MADGA</strong> is a fast, lightweight local PyTorch demo inspired by
+    <em>"Interdependency Matters: Graph Alignment for Multivariate Time Series Anomaly Detection"</em>
+    (MADGA, IEEE ICDM 2024). Instead of checking each sensor in isolation, it tracks how
+    <strong>sensor-to-sensor relationships</strong> shift over time windows and flags unusual windows using an unsupervised
+    <strong>IQR threshold</strong> (Q<sub>3</sub> + 1.5 &times; IQR).
+  </p>
+</div>
+
+<div class="card">
+  <h2>How the Lightweight PyTorch Pipeline Works</h2>
+  <div class="steps">
+    <div class="step">
+      <strong>Step 1: Windowing &amp; Scaling</strong>
+      <p>Normalizes sensor channels on the healthy baseline portion and splits rows into overlapping time windows.</p>
+    </div>
+    <div class="step">
+      <strong>Step 2: CompactGraphSyncNet</strong>
+      <p>A small PyTorch network (Conv1d + embeddings + dynamic N &times; N graph + message passing + decoder) trained quickly on healthy windows.</p>
+    </div>
+    <div class="step">
+      <strong>Step 3: Shift &amp; IQR Alert</strong>
+      <p>Blends reconstruction error and graph shift (|A<sub>t</sub> &minus; A<sub>base</sub>|) into an anomaly score and alerts above Q<sub>3</sub> + 1.5 &times; IQR.</p>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Live Demo Flow Across Pages</h2>
+  <p class="muted">
+    Start on <strong>Mini Sample Data</strong> to inspect the 48-row example or run a <strong>Timeline Preview</strong>,
+    then open <strong>Train &amp; Score</strong> to train on a built-in or uploaded CSV and inspect per-window sensor graphs and shift matrices.
+  </p>
+  <div class="btn-row">
+    <a class="btn-link" href="{{ url_for('train_page') }}">Go to Train &amp; Score</a>
+    <a class="btn-link secondary" href="{{ url_for('data_page') }}">Inspect Mini Sample Data</a>
+  </div>
+</div>
+{% endblock %}

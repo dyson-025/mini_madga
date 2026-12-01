@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% set active_page = "data" %}
+{% block title %}3. Mini Sample Data — Mini-MADGA{% endblock %}
+{% block content %}
+<div class="card">
+  <h2>Mini Sample Dataset (<code>mini_sample.csv</code>)</h2>
+  <p class="muted">
+    48 rows across 5 sensors (<code>cpu_pct</code>, <code>mem_pct</code>, <code>net_mbps</code>, <code>disk_ms</code>, <code>temp_c</code>).
+    During rows <strong>28–35</strong> (<code>label = 1</code>), <code>net_mbps</code> and <code>disk_ms</code> invert their usual relationship.
+  </p>
+  {% if error_msg %}
+  <p class="note" style="color:#fda4af;">Error loading sample data: {{ error_msg }}</p>
+  {% endif %}
+  <div class="btn-row">
+    <button type="button" id="timelinePreviewBtn">Timeline Preview</button>
+    <a class="btn-link secondary" href="{{ url_for('train_page') }}?preset=mini">Open Full Train &amp; Score</a>
+    <a class="btn-link secondary" href="{{ url_for('download_mini_sample') }}">Download mini_sample.csv</a>
+  </div>
+  <p class="note" id="previewStatus">Click <strong>Timeline Preview</strong> to run the PyTorch scorer on the mini sample and preview the anomaly timeline.</p>
+</div>
+
+<div class="card" id="previewCard" style="display:none;">
+  <h2>Timeline Preview</h2>
+  <div class="kpis">
+    <div class="kpi"><div class="label">IQR Cutoff</div><div class="val" id="prevCutoff">--</div></div>
+    <div class="kpi"><div class="label">Flagged Windows</div><div class="val" id="prevFlagged">--</div></div>
+    <div class="kpi"><div class="label">AUC-ROC</div><div class="val" id="prevAuc">N/A</div></div>
+    <div class="kpi"><div class="label">Run Time</div><div class="val" id="prevTime">--</div></div>
+  </div>
+  <canvas id="previewChart" height="190"></canvas>
+  <div class="btn-row">
+    <a class="btn-link" href="{{ url_for('train_page') }}?preset=mini">Continue to Train &amp; Score</a>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Row Preview ({{ rows|length }} rows)</h2>
+  <div style="overflow-x:auto;">
+    <table class="data-tbl">
+      <thead>
+        <tr>
+          <th>#</th>
+          {% for col in columns %}
+          <th>{{ col }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr class="{% if row.get('label') == 1 %}row-anom{% endif %}">
+          <td>{{ loop.index0 }}</td>
+          {% for col in columns %}
+          <td>{{ row[col] }}</td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  let previewData = null;
+
+  function drawPreviewChart() {
+    const canvas = document.getElementById("previewChart");
+    if (!canvas || !previewData || !previewData.windows || !previewData.windows.length) return;
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = Math.max(300, Math.floor(rect.width * dpr));
+    canvas.height = Math.floor(190 * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    const w = rect.width, h = 190;
+    ctx.clearRect(0, 0, w, h);
+
+    const wins = previewData.windows;
+    const thresh = Number(previewData.iqr_threshold || 0);
+    const maxVal = Math.max(thresh * 1.25, ...wins.map(x => Number(x.score || 0))) || 1;
+    const pad = { top: 14, right: 14, bottom: 24, left: 42 };
+    const plotW = w - pad.left - pad.right, plotH = h - pad.top - pad.bottom;
+    const xAt = i => pad.left + (wins.length === 1 ? plotW / 2 : (i / (wins.length - 1)) * plotW);
+    const yAt = v => pad.top + plotH - (Math.max(0, v) / maxVal) * plotH;
+
+    if (previewData.has_ground_truth) {
+      ctx.fillStyle = "rgba(244, 63, 94, 0.16)";
+      const barW = Math.max(2, plotW / Math.max(1, wins.length));
+      wins.forEach((pt, i) => { if (pt.label === 1) ctx.fillRect(xAt(i) - barW * 0.5, pad.top, barW, plotH); });
+    }
+
+    ctx.strokeStyle = "#475569";
+    ctx.beginPath();
+    ctx.moveTo(pad.left, pad.top); ctx.lineTo(pad.left, pad.top + plotH); ctx.lineTo(pad.left + plotW, pad.top + plotH);
+    ctx.stroke();
+
+    const ty = yAt(thresh);
+    ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = "#f43f5e";
+    ctx.beginPath(); ctx.moveTo(pad.left, ty); ctx.lineTo(pad.left + plotW, ty); ctx.stroke();
+    ctx.restore();
+
+    ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2;
+    ctx.beginPath();
+    wins.forEach((pt, i) => {
+      const px = xAt(i), py = yAt(Number(pt.score || 0));
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = "#94a3b8"; ctx.font = "11px system-ui, sans-serif";
+    ctx.fillText(maxVal.toFixed(2), 4, pad.top + 8);
+    ctx.fillText("0.00", 8, pad.top + plotH);
+    ctx.fillText(`Win 0..${wins.length - 1}`, pad.left, h - 6);
+  }
+
+  document.getElementById("timelinePreviewBtn").addEventListener("click", async () => {
+    const btn = document.getElementById("timelinePreviewBtn");
+    const status = document.getElementById("previewStatus");
+    const badge = document.getElementById("statusBadge");
+    btn.disabled = true;
+    badge.textContent = "Running...";
+    status.textContent = "Running timeline preview on mini_sample.csv...";
+    try {
+      const resp = await fetch("/api/sample?preset=mini");
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "Timeline preview failed.");
+      previewData = data;
+      document.getElementById("previewCard").style.display = "block";
+      document.getElementById("prevCutoff").textContent = data.iqr_threshold;
+      document.getElementById("prevFlagged").textContent = `${data.detected_anomalies} / ${data.total_windows}`;
+      document.getElementById("prevAuc").textContent = data.auc_roc != null ? `${data.auc_roc}%` : "N/A";
+      document.getElementById("prevTime").textContent = `${data.elapsed_ms ?? 0} ms`;
+      drawPreviewChart();
+      badge.textContent = `Preview Ready (${data.elapsed_ms ?? 0}ms)`;
+      status.textContent = `Timeline preview complete: ${data.total_windows} windows scored, ${data.detected_anomalies} flagged.`;
+    } catch (err) {
+      badge.textContent = "Error";
+      status.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  window.addEventListener("resize", drawPreviewChart);
+</script>
+{% endblock %}
