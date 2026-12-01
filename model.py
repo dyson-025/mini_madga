@@ -1,4 +1,7 @@
+<<<<<<< HEAD
 from __future__ import annotations
+=======
+>>>>>>> c0a1cd8469ec55253118c2ed17d3901bcbef0cc0
 import time
 import numpy as np
 import pandas as pd
@@ -92,8 +95,13 @@ def _compute_auc_roc(scores: np.ndarray, labels: np.ndarray) -> float | None:
 
 def train_and_score_pytorch(
     df: pd.DataFrame,
+<<<<<<< HEAD
     window_size: int = 6,
     stride: int = 1,
+=======
+    window_size: int = 8,
+    stride: int = 2,
+>>>>>>> c0a1cd8469ec55253118c2ed17d3901bcbef0cc0
     healthy_frac: float = 0.55,
     alpha_structure: float = 0.75,
     epochs: int = 18,
